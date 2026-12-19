@@ -6,25 +6,24 @@ open System.Runtime.InteropServices
 open Microsoft.VisualStudio.TestTools.UnitTesting
 open NIST.REFPROP
 
-/// Locates the native REFPROP library and restores a known fluid state
-/// before each native-versus-wrapper comparison.
+/// Locates REFPRP64 and restores the same fluid setup before each comparison.
 module LibrarySetup =
     let temperature = 300.0
     let pressure = 1000.0
-    let mutable density = 1.0
-    let mutable enthalpy = 0.0
-    let mutable entropy = 0.0
-    let mutable energy = 0.0
 
-    let composition =
+    let composition () =
         let z = Array.zeroCreate<float> 20
         z[0] <- 1.0
         z
 
+    let pad (text: string) (length: int) =
+        if text.Length >= length then text.Substring(0, length)
+        else text + String(' ', length - text.Length)
+
     let mutable libraryPath = ""
     let mutable fluidDirectory = ""
     let mutable fluidFile = "WATER.FLD"
-    let mutable unavailableReason = "REFPROP native library was not found."
+    let mutable unavailableReason = "REFPRP64 was not found."
     let mutable ready = false
 
     let private candidateFiles () =
@@ -32,16 +31,9 @@ module LibrarySetup =
         let roots =
             [ Environment.GetEnvironmentVariable "RPPREFIX"
               Environment.GetEnvironmentVariable "REFPROP_PATH"
-              "/usr/local/lib"
-              "/usr/lib" ]
+              @"C:\Program Files (x86)\REFPROP"
+              @"C:\Program Files\REFPROP" ]
             |> List.filter (fun value -> not (String.IsNullOrWhiteSpace value))
-        let names =
-            if RuntimeInformation.IsOSPlatform OSPlatform.Windows then
-                [ "REFPRP64.dll"; "REFPROP.dll"; "REFPROP.DLL" ]
-            elif RuntimeInformation.IsOSPlatform OSPlatform.OSX then
-                [ "librefprop.dylib" ]
-            else
-                [ "librefprop.so"; "librefprop.so.10" ]
         seq {
             if not (String.IsNullOrWhiteSpace explicitFile) then
                 yield explicitFile
@@ -49,49 +41,53 @@ module LibrarySetup =
                 if File.Exists root then
                     yield root
                 elif Directory.Exists root then
-                    for name in names do
-                        yield Path.Combine(root, name)
+                    yield Path.Combine(root, "REFPRP64.dll")
+                    yield Path.Combine(root, "REFPRP64.DLL")
         }
 
-    let resetWater () =
-        NativeDirect.SETPATHdll fluidDirectory
-        let setup = NativeDirect.SETUPdll 1 fluidFile "HMX.BNC" "DEF"
-        if setup.ierr <> 0 then
-            // Keep going. The comparison still requires the wrapper and the
-            // native DLL to agree, including when the fluid files are absent.
-            ()
-        else
-            let flash = NativeDirect.TPFLSHdll temperature pressure composition
-            if flash.ierr <= 0 && flash.D <> 0.0 then
-                density <- flash.D
-                enthalpy <- flash.h
-                entropy <- flash.s
-                energy <- flash.e
+    let resetFluid () =
+        let mutable size = int64 fluidDirectory.Length
+        NativeDirect.SETPATHdll(pad fluidDirectory 255, &size)
+        let mutable nComps = 1L
+        let mutable hfld = pad fluidFile 10000
+        let mutable hfmix = pad "HMX.BNC" 255
+        let mutable hrf = "DEF"
+        let mutable ierr = 0L
+        let mutable herr = String(' ', 255)
+        let mutable hfldLen = 10000L
+        let mutable hfmixLen = 255L
+        let mutable hrfLen = 3L
+        let mutable herrLen = 255L
+        NativeDirect.SETUPdll(&nComps, &hfld, &hfmix, &hrf, &ierr, &herr, &hfldLen, &hfmixLen, &hrfLen, &herrLen)
 
     let initialize () =
         ready <- false
-        match candidateFiles () |> Seq.tryFind File.Exists with
-        | None ->
+        if not (RuntimeInformation.IsOSPlatform OSPlatform.Windows) then
             unavailableReason <-
-                "The native REFPROP shared library was not found. Set REFPROP_DLL to the library file, or set RPPREFIX to the REFPROP installation directory. See wrappers/FSharp/README.md."
-        | Some path ->
-            libraryPath <- Path.GetFullPath path
-            let configuredRoot = Environment.GetEnvironmentVariable "RPPREFIX"
-            fluidDirectory <-
-                if not (String.IsNullOrWhiteSpace configuredRoot) && Directory.Exists configuredRoot then
-                    configuredRoot
-                else
-                    Path.GetDirectoryName libraryPath
-            try
-                NativeDirect.load libraryPath
-                RefProp.load libraryPath
-                resetWater ()
-                ready <- true
-            with ex ->
-                unavailableReason <- $"The native REFPROP library at '{libraryPath}' could not be loaded: {ex.Message}"
+                "REFPRP64.DLL is a Windows library. This process is not Windows, so the native comparison tests cannot load it. Run the tests on 64-bit Windows, or under Wine with a Windows .NET runtime."
+        else
+            match candidateFiles () |> Seq.tryFind File.Exists with
+            | None ->
+                unavailableReason <-
+                    "REFPRP64.dll was not found. Set REFPROP_DLL to the library file, or set RPPREFIX to the REFPROP installation directory. See wrappers/FSharp/README.md."
+            | Some path ->
+                libraryPath <- Path.GetFullPath path
+                let configuredRoot = Environment.GetEnvironmentVariable "RPPREFIX"
+                fluidDirectory <-
+                    if not (String.IsNullOrWhiteSpace configuredRoot) && Directory.Exists configuredRoot then
+                        configuredRoot
+                    else
+                        Path.GetDirectoryName libraryPath
+                try
+                    NativeDirect.load libraryPath
+                    RefProp.load libraryPath
+                    resetFluid ()
+                    ready <- true
+                with ex ->
+                    unavailableReason <- $"REFPRP64 at '{libraryPath}' could not be loaded: {ex.Message}"
 
     let requireNativeComparison () =
         if not ready then
             Assert.Inconclusive unavailableReason
         else
-            resetWater ()
+            resetFluid ()

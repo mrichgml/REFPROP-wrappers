@@ -1,40 +1,59 @@
 # F# wrapper for REFPROP
 
-This directory contains an F# wrapper around the NIST REFPROP shared library. The public API covers the same exported routines as the Python ctypes wrapper in `wrappers/python/ctypes/ctREFPROP/ctREFPROP.py`, which is the full export list maintained in this repository. The LabWindows header `wrappers/LabWindows/REFPROP_lib.h` lists the same routine names and the same hidden Fortran string-length arguments.
+This directory contains an F# wrapper for the Windows 64-bit REFPROP library, `REFPRP64.dll`. The calling style follows the C# wrapper in `wrappers/Csharp/IRefProp/IRefProp64.cs`:
 
-The older C# wrapper in `wrappers/Csharp` demonstrates a smaller subset of the legacy API and hard-codes the DLL path. The F# wrapper follows the Python and LabWindows loading model instead: the caller supplies the library path, integers are 32-bit Fortran `INTEGER` values, and each call returns the outputs rather than requiring the caller to allocate every output buffer.
+- the native library is the 64-bit `REFPRP64.dll`
+- Fortran integers are 64-bit `int64` values, matching C# `long`
+- character arguments use ANSI strings, and output strings use the same by-reference marshalling as the C# `VBByRefStr` parameters
+- each character argument has an explicit length passed by reference after the other arguments, as in the C# declarations
+- composition arrays follow the C# examples and contain 20 elements
+
+The C# wrapper hard-codes `C:\Program Files (x86)\REFPROP\REFPRP64.dll`. This F# wrapper loads the library from a path supplied by the caller, including a path to `REFPRP64.DLL`.
 
 REFPROP itself is a licensed NIST product. This wrapper does not include the REFPROP library or the fluid files.
 
 ## What the wrapper exposes
 
-`NIST.REFPROP.RefProp` provides:
+`NIST.REFPROP.RefProp` provides the same 13 routines as `IRefProp64`:
 
-- `load` and `unload` for the native library
-- `isLoaded` and `loadedLibraryPath`
-- one function for each REFPROP export listed in `function-list.txt`, including the high-level routines `REFPROPdll`, `REFPROP1dll`, `REFPROP2dll`, `SETFLUIDSdll`, and `ALLPROPSdll`
+- `SETPATHdll`
+- `SETUPdll`
+- `TPFLSHdll`
+- `SETMIXdll`
+- `SATTdll`
+- `SATSPLNdll`
+- `QMASSdll`
+- `THERMdll`
+- `TRNPRPdll`
+- `CRITPdll`
+- `SATPdll`
+- `WMOLdll`
+- `INFOdll`
 
-Composition arrays may be shorter than 20 elements. Arrays that the Python wrapper allocates at a fixed REFPROP length, such as the length-20 composition arguments of `REFPROPdll`, are padded with zeros to that length. Callers should still pass a complete composition whose mole fractions sum to 1.
+It also provides `load`, `unload`, `isLoaded`, and `loadedLibraryPath`.
 
-String arguments are encoded as ASCII and copied into zero-filled buffers of the length used by the Python wrapper. Returned strings are trimmed of trailing nulls and spaces.
+The public functions keep the C# argument lists. Outputs are passed by reference and updated by the call.
 
-Integer arguments and outputs are 32-bit, matching `ctypes.c_int` in the Python wrapper and `int` in the MATLAB and LabWindows headers. Hidden Fortran string lengths are also passed as 32-bit integers, matching the Python wrapper.
+The C# examples prepare strings before calling:
 
-The native calling convention is `stdcall` on Windows and `cdecl` on Linux and macOS. The loader tries the export name, the lowercase name, and the lowercase name with a trailing underscore, which is the same mangling search used by the LabWindows loader.
+- `SETPATHdll`: pad the path with spaces to 255 characters, and pass the unpadded length
+- `SETUPdll`: pad the fluid-file list to 10000 characters, the mixture file to 255, and the error string to 255; `hrf` is the 3-character reference state such as `DEF`
+- other error strings are 255 characters, and the matching length is passed by reference
 
-REFPROP keeps global state and is not thread-safe. Use one process per concurrent REFPROP instance, as described in the Python wrapper notes.
+Initialize every `int64` output to `0L` before the call, as the C# examples do with `iErr = 0`. On the REFPROP 9.1 `REFPRP64.DLL` used to check this wrapper, the native library writes a 32-bit `INTEGER` into that location. A zero-initialized `int64` then reads back as the same value C# reads from a zero-initialized `long`.
+
+The C# examples read the REFPROP version by calling `SETUPdll` with `nComps = -1` and dividing `ierr` by 10000.
+
+REFPROP keeps global state and is not thread-safe. Use one process for each concurrent REFPROP instance.
 
 ## Requirements
 
 - .NET 8 SDK, including the F# compiler
-- A REFPROP shared library built for the current process architecture:
-  - Windows 64-bit: `REFPRP64.dll`
-  - Windows 32-bit: `REFPROP.dll`
-  - Linux: `librefprop.so`
-  - macOS: `librefprop.dylib`
-- The matching `FLUIDS` and `MIXTURES` files from the same REFPROP installation
+- 64-bit Windows, because `REFPRP64.dll` is a Windows library
+- `REFPRP64.dll` from a REFPROP installation
+- the matching `FLUIDS` and `MIXTURES` files from that installation
 
-On Linux and macOS, build the shared library from the REFPROP sources with the CMake project at https://github.com/usnistgov/REFPROP-cmake.
+`REFPRP64.dll` depends on the Microsoft Visual C++ 2008 runtime (`MSVCR90.dll`).
 
 ## Build
 
@@ -49,61 +68,86 @@ The library project is `src/RefProp.FSharp/RefProp.FSharp.fsproj`.
 ## Use
 
 ```fsharp
+open System
 open NIST.REFPROP
 
-RefProp.load "/path/to/REFPROP"
-RefProp.SETPATHdll "/path/to/REFPROP"
-let setup = RefProp.SETUPdll 1 "WATER.FLD" "HMX.BNC" "DEF"
-if setup.ierr <> 0 then
-    failwith setup.herr
+RefProp.load @"C:\Program Files (x86)\REFPROP\REFPRP64.dll"
 
-let z = Array.zeroCreate<float> 20
-z[0] <- 1.0
-let flash = RefProp.TPFLSHdll 300.0 1000.0 z
-printfn "D = %g mol/L, ierr = %d, %s" flash.D flash.ierr flash.herr
+let pad (text: string) length =
+    text + String(' ', length - text.Length)
+
+let fluids = @"C:\Program Files (x86)\REFPROP\fluids"
+let mutable pathLen = int64 fluids.Length
+RefProp.SETPATHdll(pad fluids 255, &pathLen)
+
+let mutable nComps = 1L
+let mutable hfld = pad "WATER.FLD" 10000
+let mutable hfmix = pad "HMX.BNC" 255
+let mutable hrf = "DEF"
+let mutable ierr = 0L
+let mutable herr = String(' ', 255)
+let mutable hfldLen = 10000L
+let mutable hfmixLen = 255L
+let mutable hrfLen = 3L
+let mutable herrLen = 255L
+RefProp.SETUPdll(&nComps, &hfld, &hfmix, &hrf, &ierr, &herr, &hfldLen, &hfmixLen, &hrfLen, &herrLen)
+if ierr <> 0L then
+    failwith herr
+
+let x = Array.zeroCreate<float> 20
+x[0] <- 1.0
+let mutable t = 300.0
+let mutable p = 1000.0
+let mutable d = 0.0
+let mutable dl = 0.0
+let mutable dv = 0.0
+let xliq = Array.zeroCreate<float> 20
+let xvap = Array.zeroCreate<float> 20
+let mutable q = 0.0
+let mutable ee = 0.0
+let mutable h = 0.0
+let mutable ss = 0.0
+let mutable cv = 0.0
+let mutable cp = 0.0
+let mutable w = 0.0
+ierr <- 0L
+herr <- String(' ', 255)
+herrLen <- 255L
+RefProp.TPFLSHdll(&t, &p, x, &d, &dl, &dv, xliq, xvap, &q, &ee, &h, &ss, &cv, &cp, &w, &ierr, &herr, &herrLen)
+printfn "D = %g mol/L, ierr = %d, %s" d ierr herr
 ```
 
-`load` accepts either the shared-library file or a directory that contains it. Directory search uses the platform library names above, then a single file whose name contains `refprop`.
+`load` accepts either the DLL file or a directory that contains `REFPRP64.dll` or `REFPRP64.DLL`.
 
-Fluid-file names depend on the installed REFPROP version. The Python examples in this repository use both `PROPANE` and `WATER.FLD`. Use the names that exist in your `FLUIDS` directory.
+Fluid-file names depend on the installed REFPROP version. The C# examples use names such as `methane` and `R125.FLD`. Use the names that exist in the `FLUIDS` directory of the DLL you load.
 
 ## Tests
 
 The test project uses MSTest. There is one comparison test for every wrapped REFPROP function. Each test:
 
-1. Calls the native export directly.
+1. Calls the native `REFPRP64` export directly, with the C# 64-bit argument list.
 2. Calls the F# wrapper with the same inputs.
 3. Asserts that the results match.
 
 Integer and string results must match exactly. Floating-point results match when the absolute difference is at most `1e-10`, or the relative difference is at most `1e-10`. The tolerance is there because some REFPROP iterations keep an internal guess, so two identical calls in one process can differ in the last digits. The tests do not assert published property values.
 
-Functions that return no value, such as `SETPATHdll`, are compared by calling the native library and the wrapper and then reading the same subsequent native result from both paths.
+`SETPATHdll` returns no property value. Its test calls the native path routine and the wrapper path routine with the same path, then compares the length output and a subsequent native `SETUPdll` version query.
 
-Run the tests only after the native library and fluid files are available:
+Run the tests on 64-bit Windows after the native library is available:
 
 ```bash
-export REFPROP_DLL=/absolute/path/to/REFPRP64.dll   # or librefprop.so
-export RPPREFIX=/absolute/path/to/REFPROP
+set REFPROP_DLL=C:\path\to\REFPRP64.DLL
+set RPPREFIX=C:\path\to\REFPROP
 dotnet test RefProp.FSharp.sln -c Release
 ```
 
-`REFPROP_DLL` may also point at a directory. If it is unset, the tests look under `RPPREFIX`, then `REFPROP_PATH`.
+`REFPROP_DLL` may also point at a directory. If it is unset, the tests look under `RPPREFIX`, then `REFPROP_PATH`, then the default C# install directories.
 
-When the native library is absent, each comparison test reports inconclusive and does not substitute invented REFPROP results. The coverage test, which checks that every wrapped function has a comparison test, still runs.
+When the native library cannot be loaded, each comparison test reports inconclusive and does not substitute invented REFPROP results. The coverage test, which checks that every wrapped function has a comparison test, still runs.
 
-## Regenerating the bindings
+A Linux .NET process cannot load `REFPRP64.DLL`. The comparison tests need Windows, or a Windows .NET runtime running under Wine.
 
-The F# bindings and the comparison tests are generated from the Python wrapper signatures:
+## Differences from the other wrappers
 
-```bash
-python3 generate_wrapper.py
-python3 generate_tests.py
-```
-
-Regenerate both after the Python wrapper gains or changes an export.
-
-## Differences a caller may need to decide
-
-- The C# wrapper uses 64-bit `long` for Fortran integers and a fixed `C:\Program Files (x86)\REFPROP\REFPRP64.dll` path. This F# wrapper uses 32-bit integers and an explicit `load` path, matching the Python, MATLAB, and LabWindows wrappers.
-- The C# wrapper exposes 13 legacy routines. This F# wrapper exposes the 176 exports listed by the Python ctypes wrapper.
-- The Python `RPVersion` helper falls back to `REFPROPdll` when it wants a semantic version string. The F# `RPVersion` function calls the native `RPVersion` export directly so the comparison tests can check that export.
+- The Python, MATLAB, and LabWindows wrappers use 32-bit integers and cover a larger export list, including the REFPROP 10 routines.
+- This F# wrapper stays with the C# 64-bit routine set and the C# `long` argument style, because that is the interface requested for `REFPRP64.dll`.
