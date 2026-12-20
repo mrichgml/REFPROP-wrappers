@@ -147,6 +147,22 @@ When the native library cannot be loaded, each comparison test reports inconclus
 
 A Linux .NET process cannot load `REFPRP64.DLL`. The comparison tests need Windows, or a Windows .NET runtime running under Wine.
 
+## NuGet package
+
+The library project can be packed as `RefProp.FSharp`. The package contains the wrapper assembly, its XML documentation, and this README. It does not contain `REFPRP64.dll` or the fluid files.
+
+From this directory:
+
+```bash
+dotnet pack src/RefProp.FSharp/RefProp.FSharp.fsproj -c Release
+```
+
+The package is written to `src/RefProp.FSharp/bin/Release/RefProp.FSharp.0.1.0.nupkg`.
+
+A project that uses the package still needs 64-bit Windows, .NET 8, and a licensed REFPROP installation. Call `RefProp.load` with the path of that installation's `REFPRP64.dll`.
+
+The package metadata does not yet declare a license. Choose a license before publishing the package to NuGet.org.
+
 ## Differences from the other wrappers
 
 - The Python, MATLAB, and LabWindows wrappers use 32-bit integers and cover a larger export list, including the REFPROP 10 routines.

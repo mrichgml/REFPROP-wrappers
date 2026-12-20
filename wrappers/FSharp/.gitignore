@@ -3,3 +3,5 @@ obj/
 TestResults/
 __pycache__/
 *.pyc
+*.nupkg
+*.snupkg
