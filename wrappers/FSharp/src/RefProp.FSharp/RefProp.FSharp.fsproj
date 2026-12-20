@@ -5,8 +5,18 @@
     <AssemblyName>RefProp.FSharp</AssemblyName>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PlatformTarget>x64</PlatformTarget>
+    <PackageId>RefProp.FSharp</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>mrichgml</Authors>
+    <Description>F# wrapper for the Windows 64-bit NIST REFPROP library REFPRP64.dll. The package contains the wrapper only. It does not include REFPROP, REFPRP64.dll, or the fluid files.</Description>
+    <PackageTags>REFPROP;FSharp;REFPRP64;thermodynamics</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/mrichgml/REFPROP-wrappers/tree/master/wrappers/FSharp</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/mrichgml/REFPROP-wrappers</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="RefProp.fs" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 </Project>
